@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <style>
+    :root { color-scheme: light; font: 16px/1.45 system-ui,sans-serif; color: #14253b; background: #eef3f8; }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; }
+    header { padding: 18px max(16px, calc((100% - 640px)/2)); background: #14283f; color: white; }
+    h1,h2,p { margin: 0; }
+    h1 { font-size: 1.5rem; }
+    h2 { font-size: 1.04rem; }
+    main { max-width: 672px; margin: auto; padding: 16px 16px calc(88px + env(safe-area-inset-bottom)); }
+    label { display: block; font-weight: 650; }
+    button,input,select { font: inherit; min-height: 44px; border: 1px solid #a9bbcc; border-radius: 10px; background: white; color: inherit; padding: 8px 12px; }
+    button { cursor: pointer; font-weight: 700; }
+    input,select { width: 100%; margin: 5px 0 12px; }
+    button:focus-visible,input:focus-visible,select:focus-visible { outline: 3px solid #27699d; outline-offset: 2px; }
+    #reload { margin-top: 10px; background: #c9f77b; color: #14253b; border-color: transparent; }
+    #status,.meta { font-size: .88rem; color: #45566b; }
+    #status { margin-bottom: 12px; }
+    .card { background: white; padding: 12px; border: 1px solid #d4dfe9; border-radius: 12px; margin-bottom: 8px; overflow-wrap: anywhere; }
+    .card p,.card button { margin-top: 6px; }
+    .map-group { margin-top: 14px; }
+    .cells { display: grid; grid-template-columns: repeat(auto-fit,minmax(88px,1fr)); gap: 6px; margin-top: 6px; }
+    .cells button { padding-inline: 4px; font-size: .83rem; }
+    .occupied { background: #bfe6d4; }
+    .unknown { background: #dde4ee; }
+    nav { position: fixed; inset: auto 0 0; background: white; border-top: 1px solid #d4dfe9; display: flex; justify-content: center; gap: 8px; padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); }
+    nav button { min-width: 124px; }
+    nav button[aria-current="page"] { background: #14283f; color: white; }
+  </style>
+</head>
+<body>
+<header><h1>Остатки склада</h1><button type="button" id="reload">Обновить данные</button></header>
+<main>
+  <p id="status" role="status">Загружаем сохранённые остатки…</p>
+  <section id="stock">
+    <label for="query">Поиск товара или МХ</label>
+    <input type="search" id="query" placeholder="Баркод, НМ, адрес или название">
+    <p id="results-status" class="meta" role="status"></p>
+    <div id="results"></div>
+    <button type="button" id="more" hidden>Показать ещё</button>
+  </section>
+  <section id="map" hidden>
+    <label for="zone">Зона склада</label>
+    <select id="zone"><option value="racks">Стеллажи</option><option value="pallets">Паллеты</option></select>
+    <label for="map-query">Найти МХ</label>
+    <input type="search" id="map-query" placeholder="Например, 04.01.01">
+    <div id="cell-detail" tabindex="-1" hidden></div>
+    <p class="meta">Зелёный — с товаром · белый — пусто · серый — нет проверки</p>
+    <div id="map-grid"></div>
+  </section>
+</main>
+<nav aria-label="Разделы склада">
+  <button type="button" id="stock-tab" aria-current="page">Остатки</button>
+  <button type="button" id="map-tab">Карта</button>
+</nav>
+<script>
+  const byId = id => document.getElementById(id);
+  const stock = byId('stock');
+  const map = byId('map');
+  const number = new Intl.NumberFormat('ru-RU');
+  const cells = new Map();
+  let rows = [];
+  let locations = [];
+  const pageSize = 30;
+  let limit = pageSize;
+
+  function element(tag, content, className) {
+    const node = document.createElement(tag);
+    if (content) node.textContent = content;
+    if (className) node.className = className;
+    return node;
+  }
+
+  function switchView(view) {
+    stock.hidden = view !== 'stock';
+    map.hidden = view !== 'map';
+    byId(view + '-tab').setAttribute('aria-current', 'page');
+    byId((view === 'stock' ? 'map' : 'stock') + '-tab').removeAttribute('aria-current');
+    window.scrollTo(0, 0);
+  }
+
+  function productCard(row, withMap) {
+    const [mx, , barcode, name, quantity, article, store] = row;
+    const card = element('article', '', 'card');
+    card.append(element('h2', name || barcode || 'Товар'));
+    card.append(element('p', number.format(Number(quantity)) + ' шт. · МХ ' + mx));
+    card.append(element('p', [barcode && 'БК ' + barcode, article && 'НМ ' + article, store].filter(Boolean).join(' · '), 'meta'));
+    if (withMap) {
+      const button = element('button', 'На карте');
+      button.type = 'button';
+      button.addEventListener('click', () => {
+        switchView('map');
+        byId('zone').value = mx.startsWith('01.01.') ? 'pallets' : 'racks';
+        byId('map-query').value = mx;
+        renderMap();
+        showCell(mx);
+      });
+      card.append(button);
+    }
+    return card;
+  }
+
+  function renderStock() {
+    const term = byId('query').value.trim().toLocaleLowerCase('ru');
+    const matches = rows.filter(row => row[1] === 'С товаром' &&
+      [0, 2, 3, 5, 6].some(index => String(row[index]).toLocaleLowerCase('ru').includes(term)));
+    byId('results-status').textContent = matches.length ? 'Найдено позиций: ' + number.format(matches.length) : 'Товары не найдены.';
+    byId('results').replaceChildren(...matches.slice(0, limit).map(row => productCard(row, true)));
+    byId('more').hidden = matches.length <= limit;
+  }
+
+  function showCell(mx) {
+    const detail = byId('cell-detail');
+    const data = cells.get(mx) || [];
+    const products = data.filter(row => row[1] === 'С товаром');
+    const heading = element('div', '', 'card');
+    heading.append(element('h2', 'МХ ' + mx));
+    const checked = data[0]?.[7];
+    const description = products.length
+      ? 'Позиций: ' + products.length + ' · ' + number.format(products.reduce((sum, row) => sum + Number(row[4]), 0)) + ' шт.'
+      : data.some(row => row[1] === 'Ничего не найдено') ? 'Пусто' : 'Нет сохранённой проверки';
+    heading.append(element('p', description + (checked ? ' · ' + checked + ' МСК' : ''), 'meta'));
+    detail.replaceChildren(heading, ...products.map(row => productCard(row, false)));
+    detail.hidden = false;
+    detail.focus();
+  }
+
+  function renderMap() {
+    const pallets = byId('zone').value === 'pallets';
+    const query = byId('map-query').value.trim();
+    const groups = new Map();
+    for (const [mx, active] of locations) {
+      if (!active || mx.startsWith('01.01.') !== pallets || !mx.includes(query)) continue;
+      const key = pallets ? Math.floor((Number(mx.split('.')[2]) - 1) / 25) : mx.split('.')[0];
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(mx);
+    }
+    const fragment = document.createDocumentFragment();
+    for (const [group, addresses] of [...groups].sort(([a], [b]) => Number(a) - Number(b))) {
+      const section = element('section', '', 'map-group');
+      section.append(element('h2', pallets ? 'Места ' + (group * 25 + 1) + '–' + (group * 25 + 25) : 'Стеллаж ' + group));
+      const buttons = element('div', '', 'cells');
+      for (const mx of addresses.sort((a, b) => a.localeCompare(b, 'ru', {numeric: true}))) {
+        const data = cells.get(mx);
+        const state = data?.some(row => row[1] === 'С товаром') ? 'С товаром' :
+          data?.some(row => row[1] === 'Ничего не найдено') ? 'Пусто' : 'Нет сохранённой проверки';
+        const button = element('button', mx, state === 'С товаром' ? 'occupied' : state === 'Пусто' ? '' : 'unknown');
+        button.type = 'button';
+        button.setAttribute('aria-label', mx + ' · ' + state);
+        button.addEventListener('click', () => showCell(mx));
+        buttons.append(button);
+      }
+      section.append(buttons);
+      fragment.append(section);
+    }
+    if (!groups.size) fragment.append(element('p', 'В этой зоне МХ не найдены.'));
+    byId('map-grid').replaceChildren(fragment);
+  }
+
+  function reload() {
+    const button = byId('reload');
+    button.disabled = true;
+    byId('status').textContent = 'Загружаем сохранённые остатки…';
+    google.script.run.withSuccessHandler(data => {
+      rows = data.rows;
+      locations = data.locations;
+      cells.clear();
+      let latest = '';
+      let latestKey = '';
+      for (const row of rows) {
+        if (!cells.has(row[0])) cells.set(row[0], []);
+        cells.get(row[0]).push(row);
+        const [date, time] = String(row[7]).split(' ');
+        const parts = date.split('.');
+        if (parts.length !== 3 || !time) continue;
+        const key = parts.reverse().join('') + time;
+        if (key > latestKey) {
+          latestKey = key;
+          latest = row[7];
+        }
+      }
+      byId('status').textContent = latest ? 'Последняя проверка: ' + latest + ' МСК' : 'В журнале нет сохранённых остатков.';
+      byId('cell-detail').hidden = true;
+      renderStock();
+      renderMap();
+      button.disabled = false;
+    }).withFailureHandler(error => {
+      byId('status').textContent = error.message || 'Не удалось загрузить остатки.';
+      button.disabled = false;
+    }).loadMobileWarehouse();
+  }
+
+  byId('stock-tab').addEventListener('click', () => switchView('stock'));
+  byId('map-tab').addEventListener('click', () => switchView('map'));
+  byId('reload').addEventListener('click', reload);
+  byId('query').addEventListener('input', () => { limit = pageSize; renderStock(); });
+  byId('more').addEventListener('click', () => { limit += pageSize; renderStock(); });
+  for (const [id, event] of [['zone', 'change'], ['map-query', 'input']]) {
+    byId(id).addEventListener(event, () => { byId('cell-detail').hidden = true; renderMap(); });
+  }
+  reload();
+</script>
+</body>
+</html>

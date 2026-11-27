@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<title>Проверка МХ</title>
+<style>
+  body { width: 390px; padding: 16px; font: 14px/1.5 system-ui; color: #242331; margin: 0; }
+  button { font: inherit; padding: 8px 14px; background: #6332af; color: white; border: 0; border-radius: 8px; cursor: pointer; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+</style>
+<h2>Проверка МХ</h2>
+<p><label><input type="checkbox" id="debug"> Диагностика в консоли WB</label></p>
+<label for="addresses">МХ для автообхода</label>
+<textarea id="addresses" rows="4" style="display:block;width:100%;box-sizing:border-box" placeholder="Введите реальные адреса МХ"></textarea>
+<p><button id="scan">Начать автообход</button> <button id="retry" hidden>Подставить проблемные МХ</button> <button id="stop" disabled>Остановить</button></p>
+<button id="read">Добавить текущий МХ</button>
+<p><label>Адрес сайта <input id="site" type="url" placeholder="https://script.google.com/macros/s/…/exec"></label></p>
+<button id="send" disabled>Открыть очередь для записи</button>
+<button id="copy" disabled>Скопировать результат</button>
+<p id="queue"></p>
+<button id="clear">Очистить очередь</button>
+<pre id="output" role="status"></pre>
+<script src="popup.js"></script>
+</html>

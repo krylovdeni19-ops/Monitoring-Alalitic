@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<h1>Доступ к остаткам ПФЦ</h1>
+<button id="load" disabled>Передать остатки на сайт ПФЦ</button>
+<p id="status" role="status"></p>
+<output id="pfc-stock-bridge" hidden></output>
+<section id="transfer" hidden>
+  <p>Скопируйте данные и вставьте их в поле «Вставить остатки» на сайте ПФЦ.</p>
+  <textarea id="payload" rows="5" cols="50" readonly aria-label="Данные остатков"></textarea>
+  <button type="button" id="select">Выделить данные</button>
+</section>
+<script>
+const button = document.getElementById('load');
+const status = document.getElementById('status');
+let nonce;
+let timer;
+const transfer = document.getElementById('transfer');
+const payload = document.getElementById('payload');
+document.getElementById('select').onclick = () => {
+  payload.focus();
+  payload.select();
+};
+google.script.url.getLocation(info => {
+  nonce = new URLSearchParams(info.hash.replace(/^#/, '')).get('stock');
+  button.disabled = !nonce;
+  if (nonce) button.click();
+  else status.textContent = 'Начните подключение на сайте ПФЦ.';
+});
+button.onclick = () => {
+  button.disabled = true;
+  document.getElementById('pfc-stock-bridge').textContent = '';
+  transfer.hidden = true;
+  payload.value = '';
+  status.textContent = 'Читаем остатки…';
+  google.script.run.withFailureHandler(error => {
+    status.textContent = error.message;
+    button.disabled = false;
+  }).withSuccessHandler(rows => {
+    payload.value = JSON.stringify({type: 'pfc-stock-v1', rows});
+    transfer.hidden = false;
+    timer = setTimeout(() => {
+      status.textContent = 'Остатки готовы. Выделите данные и скопируйте их через ⌘C.';
+      button.disabled = false;
+    }, 8000);
+    document.getElementById('pfc-stock-bridge').textContent = JSON.stringify({nonce, rows});
+  }).loadStock();
+};
+document.addEventListener('pfc:reader-reply', event => {
+  let reply;
+  try { reply = JSON.parse(event.detail); } catch { return; }
+  clearTimeout(timer);
+  status.textContent = reply.ok ? 'Остатки переданы.' : (reply.error || 'Начните подключение заново.');
+  button.disabled = reply.ok;
+  if (reply.ok) { transfer.hidden = true; payload.value = ''; }
+});
+</script>
+</html>

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ru">
+<head><meta charset="utf-8"></head>
+<body>
+<p id="status" role="status">Загрузка сохранённых остатков…</p>
+<script>
+  const nonce = <?!= JSON.stringify(nonce) ?>;
+  const target = <?!= JSON.stringify(target) ?>;
+  const status = document.getElementById('status');
+  function deliver(payload) {
+    const opener = window.top.opener;
+    if (opener) {
+      opener.postMessage({type: 'pfc-mobile-data', nonce, ...payload}, target);
+      status.textContent = 'Ответ отправлен. Можно вернуться в «ПФЦ Мониторинг».';
+    } else {
+      status.textContent = 'Chrome или Safari разорвал связь с сайтом при входе. Закройте окно и повторите загрузку после входа в Google.';
+    }
+  }
+  google.script.run.withSuccessHandler(data => deliver({data}))
+    .withFailureHandler(error => deliver({error: error.message})).loadMobileDashboard();
+</script>
+</body>
+</html>

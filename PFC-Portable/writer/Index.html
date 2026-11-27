@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<style>
+  body { background: #f5f3f8; color: #211932; font: 16px/1.5 system-ui, sans-serif; margin: 0; }
+  main { max-width: 800px; margin: 32px auto; background: white; padding: 24px; border-radius: 12px; }
+  button { font: inherit; background: #583098; color: white; padding: 8px 14px; border: 0; border-radius: 6px; }
+  button:disabled { opacity: .55; }
+  textarea { box-sizing: border-box; display: block; width: 100%; margin: 8px 0; }
+  li { margin: 8px 0; overflow-wrap: anywhere; }
+  details { margin-top: 20px; }
+</style>
+<main>
+  <h1>Остатки ПФЦ</h1>
+  <p id="summary">Откройте результат поиска через расширение Chrome.</p>
+  <ul id="rows"></ul>
+  <button id="save" disabled>Записать в Google Таблицу</button>
+  <p id="status" role="status"></p>
+  <details>
+    <summary>Вставить скопированный результат</summary>
+    <label for="input">Результат из расширения</label>
+    <textarea id="input" rows="4"></textarea>
+    <button id="load">Показать результат</button>
+  </details>
+</main>
+<script>
+  const byId = id => document.getElementById(id);
+  const save = byId('save');
+  const status = byId('status');
+  let snapshot;
+  let manuallyLoaded = false;
+
+  function show(raw) {
+    save.disabled = true;
+    snapshot = undefined;
+    byId('rows').replaceChildren();
+    try {
+      const result = JSON.parse(raw);
+      const cells = result.cells ?? [result];
+      if (!Array.isArray(cells) || !cells.length || cells.length > 200 || cells.some(cell =>
+        !cell || !Array.isArray(cell.rows) || !/^\d{2,3}\.\d{2}\.\d{2,}$/.test(cell.mx) ||
+        typeof cell.empty !== 'boolean' || cell.empty !== !cell.rows.length)) {
+        throw new Error();
+      }
+      const items = cells.flatMap(cell => {
+        const heading = document.createElement('li');
+        heading.textContent = cell.mx + (cell.empty ? ' · Ничего не найдено' : ' · Позиций: ' + cell.rows.length);
+        const list = document.createElement('ul');
+        for (const row of cell.rows) {
+          const item = document.createElement('li');
+          item.textContent = row.barcode + ' · ' + row.name + ' · ' + row.quantity + ' шт.';
+          list.append(item);
+        }
+        if (cell.rows.length) heading.append(list);
+        return [heading];
+      });
+      byId('summary').textContent = 'Мест хранения: ' + cells.length;
+      byId('rows').append(...items);
+      snapshot = result;
+      save.disabled = false;
+      status.textContent = '';
+    } catch {
+      byId('summary').textContent = 'Результат не распознан. Скопируйте его заново из расширения.';
+    }
+  }
+
+  google.script.url.getLocation(location => {
+    const raw = new URLSearchParams(location.hash.replace(/^#/, '')).get('snapshot');
+    if (raw && !manuallyLoaded) show(raw);
+  });
+  byId('load').addEventListener('click', () => {
+    manuallyLoaded = true;
+    show(byId('input').value);
+  });
+  save.addEventListener('click', () => {
+    const submitted = snapshot;
+    save.disabled = true;
+    byId('load').disabled = true;
+    status.textContent = 'Записываем…';
+    google.script.run.withSuccessHandler(result => {
+      byId('load').disabled = false;
+      status.textContent = result.duplicate ? 'Этот результат уже записан.' : 'Записано строк: ' + result.count;
+    }).withFailureHandler(error => {
+      byId('load').disabled = false;
+      save.disabled = false;
+      status.textContent = error.message;
+    }).saveSnapshot(submitted);
+  });
+</script>
+</html>
